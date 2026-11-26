@@ -1,8 +1,9 @@
 name: Build OpenWrt packages
 
 on:
+  # 只在打标签时构建发版；PR 和手动运行只做编译检查。
+  # 推送到 main 不触发构建，避免同一份代码编两遍。
   push:
-    branches: [main]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:

@@ -226,8 +226,10 @@ ls bin/packages/*/cf_list/
 
 | 触发 | 行为 |
 | --- | --- |
-| push 到 `main`、PR、手动运行 | 编译并上传 artifact（在 Actions 页面下载） |
-| push 标签 `v*` | 编译并创建 GitHub Release，附上 apk 和 `sha256sums.txt` |
+| 推送标签 `v*` | 编译并创建 GitHub Release，附上 apk 和 `sha256sums.txt` |
+| PR、手动运行（Actions → Build OpenWrt packages → Run workflow） | 只编译并上传 artifact，不发版 |
+
+推送到 `main` 不会触发构建，同一份代码只会因为发版编译一次。
 
 默认目标：`x86/64`、`armsr/armv8`、`armsr/armv7`、`mediatek/filogic`；
 SDK 版本由 workflow 顶部的 `OPENWRT_VERSION` 控制（默认 `25.12.6`）。
