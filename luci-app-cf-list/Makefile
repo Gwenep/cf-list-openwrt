@@ -22,3 +22,8 @@ LUCI_PKGARCH:=all
 include $(TOPDIR)/feeds/luci/luci.mk
 
 # luci.mk 已定义 Package/install、默认 postinst 和 BuildPackage，这里不需要再写。
+#
+# 下面这行是 OpenWrt feeds 扫描器（include/scan.mk 里的 grep）识别的标记，
+# 少了它 `scripts/feeds install` 会静默跳过本包，编译时报
+# "No rule to make target 'package/luci-app-cf-list/compile'"。不要删。
+# call BuildPackage - OpenWrt buildroot signature
