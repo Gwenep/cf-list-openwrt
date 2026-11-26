@@ -1,0 +1,230 @@
+#!/bin/sh
+# cf-list 的 ubus/rpcd 后端（给 LuCI 用）
+#
+# 方法：
+#   status       运行状态 / 是否开机启动 / 版本 / 间隔
+#   log          最近日志（logread）
+#   task         后台执行一次 check 或 run
+#   task_status  后台任务是否结束、退出码、输出
+#   service      start / stop / restart / reload / enable / disable
+#
+# rpcd 调用约定：list 输出方法表，call <方法> 从 stdin 读 JSON 参数。
+
+INIT=/etc/init.d/cf_list
+TASK_LOG=/tmp/cf-list-task.log
+TASK_PID=/tmp/cf-list-task.pid
+TASK_DONE=/tmp/cf-list-task.exit
+TASK_MODE=/tmp/cf-list-task.mode
+SERVICE_OUT=/tmp/cf-list-service.out
+LOG_FILE=/var/log/cf-list.log
+LOG_CLEAR_MARK=/var/run/cf-list.log.clear
+# rpcd 的环境可能没有 /sbin，用绝对路径更稳
+LOGREAD=/sbin/logread
+[ -x "$LOGREAD" ] || LOGREAD=$(command -v logread 2>/dev/null || echo logread)
+
+bool() {
+	[ "$1" = "1" ] && printf 'true' || printf 'false'
+}
+
+json_esc() {
+	sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' -e 's/\r//g'
+}
+
+# stdin 的每一行 -> JSON 字符串数组
+# 转义交给 sed（json_esc），awk 只负责拼接。
+# 不能用 awk 的 gsub(/"/, "\\\"")：busybox awk 会丢掉反斜杠，
+# 日志里只要出现 "home" 这种引号就会生成非法 JSON，整个响应作废。
+lines_json() {
+	json_esc | awk 'BEGIN { ORS=""; printf "[" }
+	{
+		if (NR > 1) printf ",";
+		printf "\"%s\"", $0;
+	}
+	END { print "]" }'
+}
+
+# 从简单 JSON 里取字符串/整数字段（避免依赖 jsonfilter）
+arg_str() {
+	printf '%s' "$1" | sed -n 's/.*"'"$2"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1
+}
+
+arg_int() {
+	printf '%s' "$1" | sed -n 's/.*"'"$2"'"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1
+}
+
+task_running() {
+	[ -s "$TASK_PID" ] || return 1
+	tpid=$(cat "$TASK_PID" 2>/dev/null)
+	[ -n "$tpid" ] || return 1
+	kill -0 "$tpid" 2>/dev/null
+}
+
+do_status() {
+	running=0
+	pid=""
+
+	# ubus 输出是格式化 JSON（形如 "running": true，冒号后带空格），
+	# 先去掉所有空白再匹配，避免格式差异导致误判为未运行。
+	svc=$(ubus call service list '{"name":"cf_list"}' 2>/dev/null |
+		awk '{ gsub(/[[:space:]]/, ""); printf "%s", $0 }')
+
+	case "$svc" in
+		*'"running":true'*) running=1 ;;
+	esac
+	if [ "$running" = 1 ]; then
+		pid=$(printf '%s' "$svc" | sed -n 's/.*"pid":\([0-9][0-9]*\).*/\1/p' | head -n 1)
+	fi
+
+	enabled=0
+	for f in /etc/rc.d/S*cf_list; do
+		[ -e "$f" ] && { enabled=1; break; }
+	done
+
+	version=$(/usr/bin/cf-list version 2>/dev/null | sed -n 's/^cf-list //p' | head -n 1)
+	[ -n "$version" ] || version="unknown"
+
+	interval=$(uci -q get cf_list.settings.interval 2>/dev/null)
+	case "$interval" in
+		''|*[!0-9]*) interval=900 ;;
+	esac
+
+	tr=0
+	task_running && tr=1
+
+	printf '{"running":%s,"enabled":%s,"pid":"%s","version":"%s","interval":%s,"task_running":%s}\n' \
+		"$(bool "$running")" "$(bool "$enabled")" \
+		"$(printf '%s' "$pid" | json_esc)" \
+		"$(printf '%s' "$version" | json_esc)" \
+		"$interval" "$(bool "$tr")"
+}
+
+do_log() {
+	n=$(arg_int "$1" lines)
+	case "$n" in
+		''|*[!0-9]*) n=200 ;;
+	esac
+	[ "$n" -lt 1 ] && n=1
+	[ "$n" -gt 1000 ] && n=1000
+
+	printf '{"lines":'
+	# 优先读程序自己维护的日志（无 syslog 前缀，且可以清空）；没有就退回 logread
+	if [ -f "$LOG_FILE" ]; then
+		tail -n "$n" "$LOG_FILE" | lines_json
+	else
+		"$LOGREAD" 2>/dev/null | grep -E '\[(INFO|WARN|ERROR|DEBUG)\]|cf[-_]list' | tail -n "$n" | lines_json
+	fi
+	printf '}\n'
+}
+
+do_clear_log() {
+	if : >"$LOG_FILE" 2>/dev/null; then
+		date +%s >"$LOG_CLEAR_MARK" 2>/dev/null
+		printf '{"ok":true}\n'
+	else
+		printf '{"ok":false,"error":"无法写入 %s"}\n' "$LOG_FILE"
+	fi
+}
+
+do_task() {
+	mode=$(arg_str "$1" mode)
+	case "$mode" in
+		check|run) ;;
+		*) printf '{"started":false,"error":"bad mode"}\n'; return 0 ;;
+	esac
+
+	if task_running; then
+		printf '{"started":false,"busy":true}\n'
+		return 0
+	fi
+
+	: >"$TASK_LOG" 2>/dev/null
+	rm -f "$TASK_DONE" 2>/dev/null
+	printf '%s' "$mode" >"$TASK_MODE"
+
+	if command -v nohup >/dev/null 2>&1; then
+		nohup sh -c '/usr/bin/cf-list "$1" >"$2" 2>&1; echo $? >"$3"' \
+			sh "$mode" "$TASK_LOG" "$TASK_DONE" >/dev/null 2>&1 &
+	else
+		sh -c '/usr/bin/cf-list "$1" >"$2" 2>&1; echo $? >"$3"' \
+			sh "$mode" "$TASK_LOG" "$TASK_DONE" >/dev/null 2>&1 &
+	fi
+	printf '%s' "$!" >"$TASK_PID"
+
+	printf '{"started":true,"mode":"%s"}\n' "$mode"
+}
+
+do_task_status() {
+	tr=0
+	task_running && tr=1
+
+	mode=""
+	[ -f "$TASK_MODE" ] && mode=$(cat "$TASK_MODE" 2>/dev/null)
+
+	exit_code=null
+	if [ -f "$TASK_DONE" ]; then
+		exit_code=$(cat "$TASK_DONE" 2>/dev/null)
+		case "$exit_code" in
+			''|*[!0-9]*) exit_code=null ;;
+		esac
+	fi
+
+	printf '{"running":%s,"mode":"%s","exit":%s,"output":' \
+		"$(bool "$tr")" "$(printf '%s' "$mode" | json_esc)" "$exit_code"
+	if [ -f "$TASK_LOG" ]; then
+		tail -n 400 "$TASK_LOG" | lines_json
+	else
+		printf '[]'
+	fi
+	printf '}\n'
+}
+
+do_service() {
+	action=$(arg_str "$1" action)
+	case "$action" in
+		start|stop|restart|reload|enable|disable) ;;
+		*) printf '{"ok":false,"error":"bad action"}\n'; return 0 ;;
+	esac
+
+	if [ ! -x "$INIT" ]; then
+		printf '{"ok":false,"error":"init script missing"}\n'
+		return 0
+	fi
+
+	if "$INIT" "$action" >"$SERVICE_OUT" 2>&1; then
+		printf '{"ok":true,"action":"%s"}\n' "$action"
+	else
+		out=$(tail -n 5 "$SERVICE_OUT" 2>/dev/null | lines_json)
+		printf '{"ok":false,"action":"%s","output":%s}\n' "$action" "$out"
+	fi
+}
+
+case "$1" in
+	list)
+		cat <<'EOF'
+{
+	"status": {},
+	"log": { "lines": 200 },
+	"clear_log": {},
+	"task": { "mode": "check" },
+	"task_status": {},
+	"service": { "action": "restart" }
+}
+EOF
+		;;
+	call)
+		method="$2"
+		args=$(cat)
+		case "$method" in
+			status)      do_status ;;
+			log)         do_log "$args" ;;
+			clear_log)   do_clear_log ;;
+			task)        do_task "$args" ;;
+			task_status) do_task_status ;;
+			service)     do_service "$args" ;;
+			*)           printf '{"error":"unknown method"}\n' ;;
+		esac
+		;;
+	*)
+		exit 1
+		;;
+esac

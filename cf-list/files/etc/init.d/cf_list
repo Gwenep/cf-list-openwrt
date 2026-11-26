@@ -1,0 +1,46 @@
+#!/bin/sh /etc/rc.common
+# Cloudflare 自定义 IP 列表自动更新（procd 守护 + 定时循环）
+
+START=99
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	config_load cf_list
+
+	local enabled account list_id token
+	config_get_bool enabled settings enabled 1
+	config_get account settings account_id
+	config_get list_id settings list_id
+	config_get token settings api_token
+
+	[ "$enabled" -gt 0 ] || {
+		echo "cf-list: 已在 /etc/config/cf_list 中停用"
+		return 0
+	}
+	if [ -z "$account" ] || [ -z "$list_id" ] || [ -z "$token" ]; then
+		echo "cf-list: account_id / list_id / api_token 未填写，跳过启动"
+		return 0
+	fi
+
+	procd_open_instance
+	procd_set_param command /usr/bin/cf-list daemon
+	# Go 不认 /etc/TZ 里的 POSIX 串（CST-8），优先传 IANA 名称；
+	# 程序自身也会读 /etc/config/system 的 zonename 兜底。
+	local tz
+	tz=$(uci -q get system.@system[0].zonename)
+	[ -n "$tz" ] && procd_set_param env TZ="$tz"
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger cf_list
+}
+
+reload_service() {
+	stop
+	start
+}

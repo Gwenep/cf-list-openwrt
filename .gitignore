@@ -1,0 +1,21 @@
+# 构建产物
+/dist/
+*.apk
+*.ipk
+*.sha256
+
+# OpenWrt 构建目录
+/.config
+/.config.old
+/build_dir/
+/staging_dir/
+/bin/
+/dl/
+/tmp/
+/logs/
+
+# 编辑器 / 系统文件
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

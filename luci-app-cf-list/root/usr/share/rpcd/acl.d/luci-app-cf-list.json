@@ -1,0 +1,23 @@
+{
+	"luci-app-cf-list": {
+		"description": "Cloudflare IP 列表：查看状态 / 日志、立即检测与更新、启停服务、修改 UCI 配置",
+		"read": {
+			"ubus": {
+				"cf-list": [ "status", "log", "task_status" ]
+			},
+			"uci": [ "cf_list" ],
+			"file": {
+				"/etc/config/cf_list": [ "read" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"cf-list": [ "task", "service", "clear_log" ]
+			},
+			"uci": [ "cf_list" ],
+			"file": {
+				"/etc/config/cf_list": [ "write" ]
+			}
+		}
+	}
+}

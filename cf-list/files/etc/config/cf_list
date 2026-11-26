@@ -1,0 +1,38 @@
+config settings 'settings'
+	# 是否启用（0 = 不随开机启动）
+	option enabled '1'
+
+	# ===== Cloudflare 账号信息（必填，安装后自己填）=====
+	# account_id / list_id 是 32 位十六进制；api_token 需要 Account Filter Lists 编辑权限
+	option account_id ''
+	option list_id ''
+	option api_token ''
+
+	# 备注前缀：只增删备注以此开头的项（home / home-v6），其它项不动
+	option comment 'home'
+
+	# 定时更新间隔（秒），默认 900 = 15 分钟
+	option interval '900'
+
+	# 自动清空日志的间隔（小时），0 = 不自动清空
+	option log_clear_interval '24'
+
+	# 单个 IP 查询源的整体超时（秒）
+	option timeout '10'
+
+	# 是否更新 IPv4 / IPv6
+	option ipv4 '1'
+	option ipv6 '1'
+
+	# IPv6 记录成 /64 前缀
+	option ipv6_prefix '64'
+
+	# 公网 IP 查询源（并发请求，谁先返回用谁）
+	list ipv4_providers 'https://api.ip.sb/ip'
+	list ipv4_providers 'https://ipinfo.io/ip'
+	list ipv4_providers 'https://icanhazip.com'
+	list ipv4_providers 'https://checkip.amazonaws.com'
+
+	list ipv6_providers 'https://api6.ip.sb/ip'
+	list ipv6_providers 'https://ipv6.icanhazip.com'
+	list ipv6_providers 'https://ifconfig.co/ip'
