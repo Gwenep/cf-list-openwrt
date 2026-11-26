@@ -126,12 +126,25 @@ jobs:
 
       - name: Build cf-list
         working-directory: ${{ runner.temp }}/sdk/openwrt
-        run: make -j"$(nproc)" package/cf-list/compile V=s
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" package/cf-list/compile V=s 2>&1 | tee "$RUNNER_TEMP/cf-list.log"
 
       - name: Build luci-app-cf-list
         if: matrix.luci
         working-directory: ${{ runner.temp }}/sdk/openwrt
-        run: make -j"$(nproc)" package/luci-app-cf-list/compile V=s
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" package/luci-app-cf-list/compile V=s 2>&1 | tee "$RUNNER_TEMP/luci.log"
+
+      # 失败时把日志尾部放到注释里，方便直接通过 API/网页看到错误
+      - name: Report build log
+        if: failure()
+        run: |
+          for log in "$RUNNER_TEMP/luci.log" "$RUNNER_TEMP/cf-list.log"; do
+            [ -f "$log" ] || continue
+            tail -c 6000 "$log" | python3 -c "import sys;d=sys.stdin.read().replace('%','%25').replace('\r','%0D').replace('\n','%0A');print('::error title='+sys.argv[1]+'::'+d)" "$(basename "$log")"
+          done
 
       - name: Show built binaries
         working-directory: ${{ runner.temp }}/sdk/openwrt
