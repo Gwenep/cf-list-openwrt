@@ -1,0 +1,200 @@
+name: Build OpenWrt packages
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # 修改这里即可升级 SDK
+  OPENWRT_VERSION: "25.12.6"
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86
+            subtarget: "64"
+            label: x86-64
+            luci: true
+          - target: armsr
+            subtarget: armv8
+            label: armsr-armv8
+            luci: false
+          - target: armsr
+            subtarget: armv7
+            label: armsr-armv7
+            luci: false
+          - target: mediatek
+            subtarget: filogic
+            label: mediatek-filogic
+            luci: false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check version against tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          set -euo pipefail
+          version() { sed -n 's/^PKG_VERSION:=//p' "$1"; }
+          release() { sed -n 's/^PKG_RELEASE:=//p' "$1"; }
+          main_version=$(version cf-list/Makefile)
+          main_release=$(release cf-list/Makefile)
+          luci_version=$(version luci-app-cf-list/Makefile)
+          luci_release=$(release luci-app-cf-list/Makefile)
+          expected="${main_version}-r${main_release}"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$main_version" != "$luci_version" ] || [ "$main_release" != "$luci_release" ]; then
+            echo "::error::两个 Makefile 的版本不一致：cf-list ${expected}，luci-app-cf-list ${luci_version}-r${luci_release}"
+            exit 1
+          fi
+          if [ "$tag" != "$expected" ]; then
+            echo "::error::标签 v${tag} 与包版本 ${expected} 不一致，请先更新 Makefile 里的 PKG_VERSION / PKG_RELEASE"
+            exit 1
+          fi
+
+      - name: Cache SDK
+        uses: actions/cache@v4
+        with:
+          path: ~/sdk-cache
+          key: sdk-${{ env.OPENWRT_VERSION }}-${{ matrix.label }}
+
+      - name: Download and extract SDK
+        run: |
+          set -euo pipefail
+          base="https://downloads.openwrt.org/releases/${OPENWRT_VERSION}/targets/${{ matrix.target }}/${{ matrix.subtarget }}"
+          mkdir -p "$HOME/sdk-cache"
+          curl -fsSL "$base/sha256sums" -o "$RUNNER_TEMP/sha256sums"
+
+          file=$(awk '/openwrt-sdk-.*Linux-x86_64\.tar\.zst/ {print $2; exit}' "$RUNNER_TEMP/sha256sums")
+          file="${file#\*}"
+          if [ -z "$file" ]; then
+            echo "::error::$base 下没有找到 Linux x86_64 SDK"
+            exit 1
+          fi
+          echo "SDK: $file"
+
+          grep -F " *$file" "$RUNNER_TEMP/sha256sums" > "$RUNNER_TEMP/sdk.sha256"
+          tarball="$HOME/sdk-cache/$file"
+          if [ -f "$tarball" ] && ! (cd "$HOME/sdk-cache" && sha256sum -c --status "$RUNNER_TEMP/sdk.sha256"); then
+            echo "缓存校验失败，重新下载"
+            rm -f "$tarball"
+          fi
+          if [ ! -f "$tarball" ]; then
+            curl -fL --retry 3 --retry-delay 5 -o "$tarball.part" "$base/$file"
+            mv "$tarball.part" "$tarball"
+          fi
+          (cd "$HOME/sdk-cache" && sha256sum -c "$RUNNER_TEMP/sdk.sha256")
+
+          mkdir -p "$RUNNER_TEMP/sdk"
+          tar --zstd -xf "$tarball" -C "$RUNNER_TEMP/sdk"
+          sdk=$(find "$RUNNER_TEMP/sdk" -maxdepth 1 -mindepth 1 -type d | head -n 1)
+          rm -rf "$RUNNER_TEMP/sdk/openwrt"
+          mv "$sdk" "$RUNNER_TEMP/sdk/openwrt"
+
+      - name: Add feed and install packages
+        working-directory: ${{ runner.temp }}/sdk/openwrt
+        run: |
+          set -euo pipefail
+          # 用 GitHub 镜像代替 git.openwrt.org，CI 上更稳定
+          sed -i -e 's#https://git.openwrt.org/feed/#https://github.com/openwrt/#' \
+                 -e 's#https://git.openwrt.org/project/#https://github.com/openwrt/#' feeds.conf.default
+          echo "src-link cf_list $GITHUB_WORKSPACE" >> feeds.conf.default
+          cp feeds.conf.default feeds.conf
+
+          ./scripts/feeds update -a
+          ./scripts/feeds install cf-list luci-app-cf-list
+
+      - name: Configure
+        working-directory: ${{ runner.temp }}/sdk/openwrt
+        run: make defconfig
+
+      - name: Build cf-list
+        working-directory: ${{ runner.temp }}/sdk/openwrt
+        run: make -j"$(nproc)" package/cf-list/compile V=s
+
+      - name: Build luci-app-cf-list
+        if: matrix.luci
+        working-directory: ${{ runner.temp }}/sdk/openwrt
+        run: make -j"$(nproc)" package/luci-app-cf-list/compile V=s
+
+      - name: Show built binaries
+        working-directory: ${{ runner.temp }}/sdk/openwrt
+        run: |
+          set -euo pipefail
+          find build_dir -type f -name cf-list -print -exec file {} \;
+          ls -l bin/packages/*/cf_list/
+
+      - name: Collect packages
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          rm -rf "$out"
+          mkdir -p "$out"
+          shopt -s nullglob
+          count=0
+          for f in "$RUNNER_TEMP"/sdk/openwrt/bin/packages/*/cf_list/*.apk; do
+            name=$(basename "$f" .apk)
+            case "$name" in
+              # LuCI 包是 PKGARCH:=all，各架构通用，不加后缀
+              luci-app-*) cp "$f" "$out/$name.apk" ;;
+              *) cp "$f" "$out/$name-${{ matrix.label }}.apk" ;;
+            esac
+            count=$((count + 1))
+          done
+          if [ "$count" -eq 0 ]; then
+            echo "::error::没有找到任何 apk 产物"
+            exit 1
+          fi
+          ls -l "$out"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.label }}
+          path: ${{ runner.temp }}/out/*.apk
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
+          set -euo pipefail
+          cd release
+          ls -l
+          sha256sum *.apk > sha256sums.txt
+          cat sha256sums.txt
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true

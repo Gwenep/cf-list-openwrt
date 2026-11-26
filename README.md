@@ -220,7 +220,33 @@ ls bin/packages/*/cf_list/
 
 ---
 
-## 八、目录结构
+## 八、自动构建与发布（GitHub Actions）
+
+`.github/workflows/build.yml` 用官方 SDK 交叉编译，不需要本地环境：
+
+| 触发 | 行为 |
+| --- | --- |
+| push 到 `main`、PR、手动运行 | 编译并上传 artifact（在 Actions 页面下载） |
+| push 标签 `v*` | 编译并创建 GitHub Release，附上 apk 和 `sha256sums.txt` |
+
+默认目标：`x86/64`、`armsr/armv8`、`armsr/armv7`、`mediatek/filogic`；
+SDK 版本由 workflow 顶部的 `OPENWRT_VERSION` 控制（默认 `25.12.6`）。
+Release 里的文件名带架构后缀，例如 `cf-list-1.0.1-r3-armsr-armv8.apk`；
+`luci-app-cf-list` 是 `all` 架构，只有一个文件。
+
+发版时标签要和 Makefile 里的版本一致，否则 CI 会直接报错：
+
+```sh
+# 1. 改两个 Makefile 里的 PKG_VERSION / PKG_RELEASE
+git commit -am "cf-list: 1.0.2"
+# 2. 打标签并推送
+git tag v1.0.2-r1
+git push origin main --tags
+```
+
+---
+
+## 九、目录结构
 
 ```
 openwrt/                          ← 本地 feed 根目录
@@ -241,12 +267,13 @@ openwrt/                          ← 本地 feed 根目录
 │  ├─ Makefile                    OpenWrt 包定义（luci.mk）
 │  ├─ htdocs/luci-static/resources/view/cf-list/overview.js
 │  └─ root/usr/share/luci/menu.d/、root/usr/share/rpcd/acl.d/
+├─ .github/workflows/build.yml     SDK 交叉编译 / 自动发版
 └─ README.md
 ```
 
 ---
 
-## 九、常见问题
+## 十、常见问题
 
 * **`x509: certificate signed by unknown authority`**：安装 `ca-bundle`。
 * **时间不对导致 TLS 失败**：确保路由器时间已同步（`ntpd`/`sysntpd`）。
