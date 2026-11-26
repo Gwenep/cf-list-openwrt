@@ -70,7 +70,8 @@ jobs:
           fi
 
       - name: Cache SDK
-        uses: actions/cache@v5
+        id: sdk-cache
+        uses: actions/cache/restore@v5
         with:
           path: ~/sdk-cache
           key: sdk-${{ env.OPENWRT_VERSION }}-${{ matrix.label }}
@@ -108,6 +109,18 @@ jobs:
           rm -rf "$RUNNER_TEMP/sdk/openwrt"
           mv "$sdk" "$RUNNER_TEMP/sdk/openwrt"
 
+      # 预编译好的 Go 工具链（golang1.26/host）是耗时大头，缓存能省 6~7 分钟。
+      # 与架构无关，所有 target 共用一份。
+      - name: Cache Go host toolchain
+        id: go-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ${{ runner.temp }}/sdk/openwrt/dl
+            ${{ runner.temp }}/sdk/openwrt/build_dir/hostpkg
+            ${{ runner.temp }}/sdk/openwrt/staging_dir/hostpkg
+          key: go-host-${{ env.OPENWRT_VERSION }}
+
       - name: Add feed and install packages
         working-directory: ${{ runner.temp }}/sdk/openwrt
         run: |
@@ -119,7 +132,9 @@ jobs:
           echo "src-link cf_list $GITHUB_WORKSPACE" >> feeds.conf.default
           cp feeds.conf.default feeds.conf
 
-          ./scripts/feeds update -a
+          # 只需要 packages（golang-package.mk）和 luci（luci.mk），
+          # routing / telephony 用不到，不克隆可以省一分多钟
+          ./scripts/feeds update packages luci
           ./scripts/feeds install cf-list luci-app-cf-list
 
           echo "== 本 feed 的索引 =="
@@ -196,6 +211,28 @@ jobs:
             echo "--- $log ---"
             tail -c 4000 "$log" | python3 -c "import sys;d=sys.stdin.read().replace('%','%25').replace('\r','%0D').replace('\n','%0A');print('::error title='+sys.argv[1]+'::'+d)" "$(basename "$log")"
           done
+
+      # 缓存只在默认分支上保存：GitHub 的缓存按 ref 隔离，标签之间不共享，
+      # 但标签构建可以复用 main 上建立的缓存。
+      # 所以在 main 上手动跑一次（Run workflow）就能给之后的发版预热。
+      - name: Save SDK cache
+        if: github.ref == 'refs/heads/main' && steps.sdk-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: ~/sdk-cache
+          key: sdk-${{ env.OPENWRT_VERSION }}-${{ matrix.label }}
+
+      - name: Save Go toolchain cache
+        if: github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ${{ runner.temp }}/sdk/openwrt/dl
+            ${{ runner.temp }}/sdk/openwrt/build_dir/hostpkg
+            ${{ runner.temp }}/sdk/openwrt/staging_dir/hostpkg
+          key: go-host-${{ env.OPENWRT_VERSION }}
 
   release:
     name: Publish release

@@ -231,6 +231,10 @@ ls bin/packages/*/cf_list/
 
 推送到 `main` 不会触发构建，同一份代码只会因为发版编译一次。
 
+一次构建大约 10–14 分钟，大头是 OpenWrt 先编译 `golang1.26/host`（整个 Go 工具链），
+不是本项目的代码。GitHub 的缓存按 ref 隔离、标签之间不共享，所以想复用缓存要先在
+`main` 上手动跑一次 workflow 预热：它会缓存 SDK 和 Go 工具链，之后每个架构约 4 分钟。
+
 默认目标：`x86/64`、`armsr/armv8`、`armsr/armv7`、`mediatek/filogic`；
 SDK 版本由 workflow 顶部的 `OPENWRT_VERSION` 控制（默认 `25.12.6`）。
 Release 里的文件名带架构后缀，例如 `cf-list-1.0.1-r3-armsr-armv8.apk`；
