@@ -144,9 +144,10 @@ jobs:
           echo "src-link cf_list $GITHUB_WORKSPACE" >> feeds.conf.default
           cp feeds.conf.default feeds.conf
 
-          # 只需要 packages（golang-package.mk）和 luci（luci.mk），
-          # routing / telephony 用不到，不克隆可以省一分多钟
-          ./scripts/feeds update packages luci
+          # 只拉 packages（golang-package.mk）和 luci（luci.mk），routing / telephony 用不到；
+          # cf_list 是本仓库的 src-link，也必须 update，否则不会建 feeds/cf_list 符号链接，
+          # feeds install 会静默跳过我们的两个包
+          ./scripts/feeds update cf_list packages luci
           ./scripts/feeds install cf-list luci-app-cf-list
 
           echo "== 本 feed 的索引 =="
