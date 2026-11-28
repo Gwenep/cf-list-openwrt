@@ -24,14 +24,29 @@
 
 ## 一、安装
 
-先按第七节构建，或使用已有的 apk（文件名相同）：
+先按第七节构建，或使用已有的 apk。`cf-list` 的文件名带目标后缀，先确认路由器架构：
 
 ```sh
-# 1. 把两个 apk 上传到路由器
-scp cf-list-1.0.1-r4.apk luci-app-cf-list-1.0.1-r4.apk root@192.168.1.1:/tmp/
+. /etc/openwrt_release; echo "$DISTRIB_ARCH"
+```
+
+| `DISTRIB_ARCH` | 对应文件 |
+| --- | --- |
+| `aarch64_cortex-a53`（MT7981/MT7986 等 Filogic） | `cf-list-1.0.1-r4-mediatek-filogic.apk` |
+| `aarch64_generic`（armsr/armv8 虚拟机、开发板） | `cf-list-1.0.1-r4-armsr-armv8.apk` |
+| `arm_cortex-a15_neon-vfpv4`（armsr/armv7） | `cf-list-1.0.1-r4-armsr-armv7.apk` |
+| `x86_64` | `cf-list-1.0.1-r4-x86-64.apk` |
+
+`aarch64_generic` 和 `aarch64_cortex-a53` 是两个不同的架构，装错会报
+`error: uninstallable` / `arch: ...`。`luci-app-cf-list` 是 `all` 架构，不分平台。
+表里没有的架构（mips、arm_cortex-a7 等）按第七节自己编译。
+
+```sh
+# 1. 把两个 apk 上传到路由器（cf-list 换成上表里对应的文件）
+scp cf-list-1.0.1-r4-mediatek-filogic.apk luci-app-cf-list-1.0.1-r4.apk root@192.168.1.1:/tmp/
 
 # 2. 安装（两个一起装，apk 自动处理依赖）
-apk add --allow-untrusted --no-network /tmp/cf-list-1.0.1-r4.apk /tmp/luci-app-cf-list-1.0.1-r4.apk
+apk add --allow-untrusted --no-network /tmp/cf-list-1.0.1-r4-mediatek-filogic.apk /tmp/luci-app-cf-list-1.0.1-r4.apk
 ```
 
 安装脚本会自动 `enable` 并启动服务，同时 `rpcd reload` 让 LuCI 找到后端。
