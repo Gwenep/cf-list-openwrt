@@ -134,6 +134,51 @@ func hasIPv6Route() bool {
 	return true
 }
 
+// ifaceIPv6Prefix 从接口地址里挑第一个公网 IPv6，按前缀长度掩码。
+// 跳过链路本地、回环、多播和 ULA（fd00::/8），这些写进白名单没有意义。
+func ifaceIPv6Prefix(addrs []net.Addr, prefixLen int) (string, bool) {
+	for _, a := range addrs {
+		var ip net.IP
+		switch v := a.(type) {
+		case *net.IPNet:
+			ip = v.IP
+		case *net.IPAddr:
+			ip = v.IP
+		default:
+			continue
+		}
+		addr, ok := netip.AddrFromSlice(ip)
+		if !ok {
+			continue
+		}
+		addr = addr.Unmap()
+		if !addr.Is6() || addr.Is4In6() || addr.IsLoopback() ||
+			addr.IsLinkLocalUnicast() || addr.IsMulticast() || addr.IsPrivate() {
+			continue
+		}
+		p, err := addr.Prefix(prefixLen)
+		if err != nil {
+			continue
+		}
+		return p.Masked().String(), true
+	}
+	return "", false
+}
+
+// localIPv6Prefix 读本机接口上的地址。PPPoE + PD 时外部查询只能看到 WAN 地址，
+// 它的前缀和下发给 LAN 的前缀不同，所以默认直接读 br-lan。
+func localIPv6Prefix(iface string, prefixLen int) (string, bool) {
+	ifi, err := net.InterfaceByName(iface)
+	if err != nil {
+		return "", false
+	}
+	addrs, err := ifi.Addrs()
+	if err != nil {
+		return "", false
+	}
+	return ifaceIPv6Prefix(addrs, prefixLen)
+}
+
 func detectIPv4(ctx context.Context, cfg *Config, log *logger) (string, bool) {
 	if !cfg.IPv4 {
 		return "", false
@@ -150,6 +195,17 @@ func detectIPv4(ctx context.Context, cfg *Config, log *logger) (string, bool) {
 func detectIPv6(ctx context.Context, cfg *Config, log *logger) (string, bool) {
 	if !cfg.IPv6 {
 		log.debugf("配置已关闭 IPv6 检测")
+		return "", false
+	}
+	if cfg.IPv6Local {
+		if v, ok := localIPv6Prefix(cfg.IPv6Iface, cfg.IPv6Prefix); ok {
+			log.infof("公网 IPv6 前缀: %s（本机接口 %s）", v, cfg.IPv6Iface)
+			return v, true
+		}
+		// 读不到就跳过本轮，不回退到外部查询：那会拿到 WAN 前缀，
+		// 把列表里正确的 LAN 前缀替换掉。旧项保留，下一轮再试。
+		log.errorf("接口 %s 上没有可用的公网 IPv6 地址，本轮跳过 IPv6（不改动列表旧项）；"+
+			"可设置 option ipv6_interface，或关闭 option ipv6_local 改用外部查询", cfg.IPv6Iface)
 		return "", false
 	}
 	if !hasIPv6Route() {

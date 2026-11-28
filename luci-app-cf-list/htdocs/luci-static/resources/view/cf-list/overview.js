@@ -248,6 +248,12 @@ return view.extend({
 		o.default = '1';
 		o.rmempty = false;
 
+		o = s.taboption('general', form.Flag, 'ipv6_local', _('从 LAN 接口获取 IPv6 前缀'),
+			_('默认读 br-lan 上的地址，得到内网设备实际使用的前缀。关闭则用外部查询源（只能看到 WAN 地址，PPPoE 拨号时通常与内网前缀不同）'));
+		o.default = '1';
+		o.rmempty = false;
+		o.depends('ipv6', '1');
+
 		/* ---------------- 高级设置 ---------------- */
 
 		o = s.taboption('advanced', form.Value, 'ipv6_prefix', _('IPv6 前缀长度'),
@@ -255,6 +261,12 @@ return view.extend({
 		o.default = '64';
 		o.datatype = 'range(1,128)';
 		o.depends('ipv6', '1');
+
+		o = s.taboption('advanced', form.Value, 'ipv6_interface', _('IPv6 取值接口'),
+			_('读取该接口上的公网 IPv6 地址，默认 br-lan。只有在内网设备与路由器不在同一前缀时才需要改'));
+		o.default = 'br-lan';
+		o.optional = true;
+		o.depends('ipv6_local', '1');
 
 		o = s.taboption('advanced', form.Value, 'timeout', _('查询超时（秒）'),
 			_('单个 IP 查询源的整体超时'));

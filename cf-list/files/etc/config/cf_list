@@ -27,6 +27,12 @@ config settings 'settings'
 	# IPv6 记录成 /64 前缀
 	option ipv6_prefix '64'
 
+	# IPv6 前缀从本机接口读取（默认）：PPPoE + 前缀下发时，
+	# 外部查询只能看到 WAN 地址，其前缀与下发给内网设备的不同。
+	# 关闭（0）则改用下面的 ipv6_providers 外部查询源。
+	option ipv6_local '1'
+	option ipv6_interface 'br-lan'
+
 	# 公网 IP 查询源（并发请求，谁先返回用谁）
 	list ipv4_providers 'https://api.ip.sb/ip'
 	list ipv4_providers 'https://ipinfo.io/ip'

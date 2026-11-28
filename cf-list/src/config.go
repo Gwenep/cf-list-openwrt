@@ -36,7 +36,9 @@ type Config struct {
 	LogClear   time.Duration // 自动清空日志的间隔，0 表示不自动清空
 	IPv4       bool
 	IPv6       bool
-	IPv6Prefix int // IPv6 前缀长度，默认 64
+	IPv6Prefix int    // IPv6 前缀长度，默认 64
+	IPv6Local  bool   // 从本机接口读取 IPv6 前缀（默认），关闭则用外部查询源
+	IPv6Iface  string // 读取前缀的接口名，默认 br-lan
 	V4Sources  []string
 	V6Sources  []string
 	APIBase    string
@@ -52,6 +54,8 @@ func defaultConfig() *Config {
 		IPv4:       true,
 		IPv6:       true,
 		IPv6Prefix: 64,
+		IPv6Local:  true,
+		IPv6Iface:  "br-lan",
 		V4Sources:  append([]string(nil), defaultV4Providers...),
 		V6Sources:  append([]string(nil), defaultV6Providers...),
 		APIBase:    "https://api.cloudflare.com/client/v4",
@@ -207,6 +211,10 @@ func loadConfigEx(path string, strict bool) (*Config, error) {
 	}
 	cfg.IPv4 = getBool("ipv4", cfg.IPv4)
 	cfg.IPv6 = getBool("ipv6", cfg.IPv6)
+	cfg.IPv6Local = getBool("ipv6_local", cfg.IPv6Local)
+	if v, ok := get("ipv6_interface"); ok && v != "" {
+		cfg.IPv6Iface = v
+	}
 
 	if n := getInt("interval", int(cfg.Interval/time.Second)); n > 0 {
 		cfg.Interval = time.Duration(n) * time.Second

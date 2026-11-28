@@ -93,7 +93,7 @@ ubus call cf-list service '{"action": "restart"}'
 
 ```sh
 cf-list check     # 只检测 + 打印将要做的变更，不写 Cloudflare（排查问题时用）
-cf-list ip        # 只打印本机出口公网 IP，不访问 Cloudflare（不需要凭据）
+cf-list ip        # 只打印当前会写入列表的 IPv4 / IPv6 前缀，不访问 Cloudflare（不需要凭据）
 cf-list run       # 立即执行一次更新
 cf-list daemon    # 常驻定时循环（init.d 用的就是它）
 cf-list version
@@ -131,7 +131,7 @@ LuCI 日志页也有「清空日志」按钮。
 ```
 2026-11-16 14:31:10 [INFO] === 开始检查（account ceb3f3d8... / list e42f6307...）===
 2026-11-16 14:31:11 [INFO] 公网 IPv4: 203.0.113.7（来源 https://ipinfo.io/ip）
-2026-11-16 14:31:11 [INFO] 公网 IPv6 前缀: 2001:db8:1234:5678::/64（来源 https://ipv6.icanhazip.com）
+2026-11-16 14:31:11 [INFO] 公网 IPv6 前缀: 2001:db8:1234:5678::/64（本机接口 br-lan）
 2026-11-16 14:31:11 [INFO] 配置: 备注前缀 "home"，IPv4=true，IPv6=true，查询超时 10s
 2026-11-16 14:31:11 [INFO] 列表里现有 2 项
 2026-11-16 14:31:11 [INFO]   保持 203.0.113.7（home ...）：与检测结果一致
@@ -155,6 +155,8 @@ LuCI 日志页也有「清空日志」按钮。
 | `ipv4` | `1` | 是否更新 IPv4 |
 | `ipv6` | `1` | 是否更新 IPv6 |
 | `ipv6_prefix` | `64` | IPv6 记录成多少位前缀 |
+| `ipv6_local` | `1` | 从本机接口读取 IPv6 前缀；`0` 则改用外部查询源 |
+| `ipv6_interface` | `br-lan` | 读取前缀的接口名，仅 `ipv6_local=1` 时有效 |
 | `ipv4_providers` | 4 个 | 公网 IPv4 查询源（并发请求，谁先返回用谁） |
 | `ipv6_providers` | 3 个 | 公网 IPv6 查询源 |
 | `api_base` | `https://api.cloudflare.com/client/v4` | 一般不用改 |
@@ -176,7 +178,9 @@ list ipv6_providers 'https://ifconfig.co/ip'
 
 ## 六、工作原理
 
-1. 并发请求多个 IP 查询源，取最先返回的合法结果（IPv6 会按 `ipv6_prefix` 掩码成前缀）；
+1. IPv4 并发请求多个查询源，取最先返回的合法结果；
+   IPv6 默认直接读本机 `ipv6_interface`（`br-lan`）上的公网地址，按 `ipv6_prefix` 掩码成前缀；
+   `ipv6_local=0` 时改回并发请求外部查询源；
 2. 分页拉取 Cloudflare 列表里所有项；
 3. 只处理备注以 `option comment` 开头的项：
    * IP 与检测结果相同 → 保持；
@@ -185,7 +189,10 @@ list ipv6_providers 'https://ifconfig.co/ip'
 4. 新 IP 不在列表里时添加，备注写成 `home 2026-11-16 14:31` / `home-v6 ...`；
 5. 值没变就什么都不做，可以安全地频繁运行。
 
-IPv6 只检测本机是否有 IPv6 出口（查路由表，不发包），没有就跳过。
+IPv6 默认从 `br-lan` 读取前缀，而不是问外部网站"我是谁"：PPPoE 拨号 + 前缀下发（PD）时，
+WAN 地址和下发到内网的 `/64` 是两个不同前缀，而内网设备访问外网时用的是后者。
+接口上读不到公网 IPv6 时，这一轮跳过 IPv6、保留列表里的旧项，不会用错误的前缀替换。
+`ipv6_local=0` 则退回原来的外部查询方式（适合服务挂在路由器本身、从 WAN 直连的场景）。
 
 ---
 
@@ -262,7 +269,7 @@ openwrt/                          ← 本地 feed 根目录
 │  │  ├─ go.mod
 │  │  ├─ main.go                  命令分发 / 日志 / daemon
 │  │  ├─ config.go                UCI 解析
-│  │  ├─ ip.go                    公网 IP 竞速探测
+│  │  ├─ ip.go                    IP / IPv6 前缀检测
 │  │  ├─ cloudflare.go            Lists API（分页/增删）
 │  │  └─ update.go                对比与增删逻辑
 │  └─ files/                      打进 rootfs 的文件
@@ -283,7 +290,8 @@ openwrt/                          ← 本地 feed 根目录
 
 * **`x509: certificate signed by unknown authority`**：安装 `ca-bundle`。
 * **时间不对导致 TLS 失败**：确保路由器时间已同步（`ntpd`/`sysntpd`）。
-* **IPv6 没生效**：先 `cf-list -v check`，确认日志里没有「本机没有 IPv6 出口」；
+* **IPv6 没生效**：先 `cf-list -v check`。日志里出现「接口 br-lan 上没有可用的公网 IPv6 地址」
+  时，说明 `ipv6_interface` 填错了（有的固件叫 `lan`），或路由器本身没拿到 IPv6 前缀；
   列表项存的是 `ipv6_prefix`（默认 `/64`）前缀，不是单个地址。
 * **LuCI 看不到菜单 / 提示无法调用 ubus 后端**：确认 `luci-app-cf-list` 已安装，
   执行 `/etc/init.d/rpcd reload`，`ubus list cf-list` 能看到对象后刷新浏览器。

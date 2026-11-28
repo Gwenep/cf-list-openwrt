@@ -20,8 +20,20 @@ env:
   OPENWRT_VERSION: "25.12.6"
 
 jobs:
+  # 先跑单元测试，失败就不必浪费 4 个架构的编译时间
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cf-list/src/go.mod
+      - run: go test ./...
+        working-directory: cf-list/src
+
   build:
     name: ${{ matrix.label }}
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
