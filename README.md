@@ -15,7 +15,7 @@
 | 项目 | 值 |
 | --- | --- |
 | 架构 | 由 OpenWrt SDK 按目标架构交叉编译（arm64 / armv7 / x86 等均可），包内只有当前架构的二进制 |
-| 包名 / 版本 | `cf-list` + `luci-app-cf-list` / `1.0.1-r3` |
+| 包名 / 版本 | `cf-list` + `luci-app-cf-list` / `1.0.1-r4` |
 | 依赖 | `ca-bundle`；LuCI 包另依赖 `cf-list`、`luci-base` |
 
 > 只想要命令行版：不装 `luci-app-cf-list` 即可，主包本身完整可用。
@@ -28,10 +28,10 @@
 
 ```sh
 # 1. 把两个 apk 上传到路由器
-scp cf-list-1.0.1-r3.apk luci-app-cf-list-1.0.1-r3.apk root@192.168.1.1:/tmp/
+scp cf-list-1.0.1-r4.apk luci-app-cf-list-1.0.1-r4.apk root@192.168.1.1:/tmp/
 
 # 2. 安装（两个一起装，apk 自动处理依赖）
-apk add --allow-untrusted --no-network /tmp/cf-list-1.0.1-r3.apk /tmp/luci-app-cf-list-1.0.1-r3.apk
+apk add --allow-untrusted --no-network /tmp/cf-list-1.0.1-r4.apk /tmp/luci-app-cf-list-1.0.1-r4.apk
 ```
 
 安装脚本会自动 `enable` 并启动服务，同时 `rpcd reload` 让 LuCI 找到后端。
@@ -223,7 +223,7 @@ ls bin/packages/*/cf_list/
 
 版本号在各自的 `Makefile` 里：`PKG_VERSION` / `PKG_RELEASE`，发版时递增
 `PKG_RELEASE`。二进制里的版本由 `GO_PKG_LDFLAGS_X` 自动注入，显示为
-`cf-list 1.0.1-r3`。
+`cf-list 1.0.1-r4`。
 
 ---
 
@@ -244,7 +244,7 @@ ls bin/packages/*/cf_list/
 
 默认目标：`x86/64`、`armsr/armv8`、`armsr/armv7`、`mediatek/filogic`；
 SDK 版本由 workflow 顶部的 `OPENWRT_VERSION` 控制（默认 `25.12.6`）。
-Release 里的文件名带架构后缀，例如 `cf-list-1.0.1-r3-armsr-armv8.apk`；
+Release 里的文件名带架构后缀，例如 `cf-list-1.0.1-r4-armsr-armv8.apk`；
 `luci-app-cf-list` 是 `all` 架构，只有一个文件。
 
 发版时标签要和 Makefile 里的版本一致，否则 CI 会直接报错：
