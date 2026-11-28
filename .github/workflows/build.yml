@@ -144,10 +144,10 @@ jobs:
           echo "src-link cf_list $GITHUB_WORKSPACE" >> feeds.conf.default
           cp feeds.conf.default feeds.conf
 
-          # 只拉 packages（golang-package.mk）和 luci（luci.mk），routing / telephony 用不到；
-          # cf_list 是本仓库的 src-link，也必须 update，否则不会建 feeds/cf_list 符号链接，
-          # feeds install 会静默跳过我们的两个包
-          ./scripts/feeds update cf_list packages luci
+          # 用 -a：LuCI 的构建依赖（lua、libubox、ucode、rpcd 等）在 base feed 里，
+          # 只拉 packages/luci 会让 luci-app-cf-list 编不过；省下的那点克隆时间不值当。
+          # cf_list 是本仓库的 src-link，也会被 -a 一并建好符号链接。
+          ./scripts/feeds update -a
           ./scripts/feeds install cf-list luci-app-cf-list
 
           echo "== 本 feed 的索引 =="
@@ -215,15 +215,22 @@ jobs:
           path: ${{ runner.temp }}/out/*.apk
           if-no-files-found: error
 
-      # 失败时把日志尾部写进注释，方便直接通过 API / 网页看到错误
+      # 失败时把错误行 + 日志尾部写进注释，方便直接通过 API / 网页定位
       - name: Report build log
         if: failure()
         run: |
-          for log in "$RUNNER_TEMP/feeds.log" "$RUNNER_TEMP/luci.log" "$RUNNER_TEMP/cf-list.log"; do
-            [ -f "$log" ] || continue
-            echo "--- $log ---"
-            tail -c 4000 "$log" | python3 -c "import sys;d=sys.stdin.read().replace('%','%25').replace('\r','%0D').replace('\n','%0A');print('::error title='+sys.argv[1]+'::'+d)" "$(basename "$log")"
-          done
+          report() {
+            log="$1"
+            [ -f "$log" ] || return 0
+            {
+              grep -inE 'error|no rule to make|cannot find|undefined reference' "$log" | tail -n 25 || true
+              echo "--- tail ---"
+              tail -c 1500 "$log"
+            } | python3 -c "import sys;d=sys.stdin.read().replace('%','%25').replace('\r','%0D').replace('\n','%0A');print('::error title='+sys.argv[1]+'::'+d)" "$(basename "$log")"
+          }
+          report "$RUNNER_TEMP/feeds.log"
+          report "$RUNNER_TEMP/luci.log"
+          report "$RUNNER_TEMP/cf-list.log"
 
       # 缓存只在默认分支上保存：GitHub 的缓存按 ref 隔离，标签之间不共享，
       # 但标签构建可以复用 main 上建立的缓存。
